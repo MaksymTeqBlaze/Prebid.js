@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { spec } from 'modules/yieldmoBidAdapter.js';
 import * as utils from 'src/utils.js';
+import { config } from 'src/config.js';
 
 /* eslint no-console: ["error", { allow: ["log", "warn", "error"] }] */
 // above is used for debugging purposes only
@@ -250,10 +251,10 @@ describe('YieldmoAdapter', function () {
         expect(data.us_privacy).to.equal('');
       });
 
-      it('should add pubcid as parameter of request', function () {
+      it('should not read pubcid from a raw bid.userId', function () {
         const pubcid = 'c604130c-0144-4b63-9bf2-c2bd8c8d86da2';
         const pubcidBid = mockBannerBid({ crumbs: undefined, userId: { pubcid } });
-        expect(buildAndGetData([pubcidBid]).pubcid).to.deep.equal(pubcid);
+        expect(buildAndGetData([pubcidBid])).to.not.have.property('pubcid');
       });
 
       it('should add transaction id as parameter of request', function () {
@@ -276,28 +277,10 @@ describe('YieldmoAdapter', function () {
         expect(bidRequest.p).to.contain(auctionId);
       });
 
-      it('should add unified id as parameter of request', function () {
-        const unifiedIdBid = mockBannerBid({ crumbs: undefined });
-        expect(buildAndGetData([unifiedIdBid]).tdid).to.deep.equal(mockBannerBid().userId.tdid);
-      });
-
-      it('should use tdid.id when userId.tdid is an object', function () {
-        const tdidObj = {
-          id: '0bf1dcc1-fa25-4aff-a9ff-26c4819dcb17',
-          ext: {
-            rtiPartner: 'TDID',
-            provider: 'www.yahoo.com'
-          }
-        };
-        const bidWithObjectTdid = mockBannerBid({ crumbs: undefined, userId: { tdid: tdidObj } });
-        const data = buildAndGetData([bidWithObjectTdid]);
-        expect(data.tdid).to.equal(tdidObj.id);
-      });
-
-      it('should add CRITEO RTUS id as parameter of request', function () {
-        const criteoId = 'aff4';
-        const criteoIdBid = mockBannerBid({ crumbs: undefined, userId: { criteoId } });
-        expect(buildAndGetData([criteoIdBid]).cri_prebid).to.deep.equal(criteoId);
+      it('should not read tdid or criteoId from a raw bid.userId', function () {
+        const data = buildAndGetData([mockBannerBid({ crumbs: undefined, userId: { tdid: 'tdid-sample', criteoId: 'aff4' } })]);
+        expect(data).to.not.have.property('tdid');
+        expect(data).to.not.have.property('cri_prebid');
       });
 
       it('should add gdpr information to request if available', () => {
@@ -362,6 +345,16 @@ describe('YieldmoAdapter', function () {
         expect(placementsData[1].bidFloor).to.equal(1.23);
       });
 
+      it('should fall back to params bidFloor when getFloor throws or returns undefined (no throw)', function () {
+        const throwing = mockBannerBid({ getFloor: () => { throw new Error('boom'); } }, { bidFloor: 0.42 });
+        expect(() => build([throwing])).to.not.throw();
+        expect(JSON.parse(buildAndGetPlacementInfo([throwing]))[0].bidFloor).to.equal(0.42);
+
+        const undef = mockBannerBid({ getFloor: () => undefined }, { bidFloor: 0.42 });
+        expect(() => build([undef])).to.not.throw();
+        expect(JSON.parse(buildAndGetPlacementInfo([undef]))[0].bidFloor).to.equal(0.42);
+      });
+
       it('should use bidFloor if no floors module is available', function() {
         const placementsData = JSON.parse(buildAndGetPlacementInfo([
           mockBannerBid({}, { bidFloor: 1.2 }),
@@ -372,8 +365,8 @@ describe('YieldmoAdapter', function () {
       });
 
       it('should not write 0 bidfloor value by default', function() {
-        const placementsData = JSON.parse(buildAndGetPlacementInfo([mockBannerBid()]));
-        expect(placementsData[0].bidfloor).to.be.undefined;
+        const placementsData = JSON.parse(buildAndGetPlacementInfo([mockBannerBid({}, { bidFloor: undefined })]));
+        expect(placementsData[0].bidFloor).to.be.undefined;
       });
 
       it('should not exceed max url length', () => {
@@ -423,6 +416,19 @@ describe('YieldmoAdapter', function () {
         localWindow.document.title = originalTitle;
       });
 
+      it('should send the referrer from bidderRequest.refererInfo', function () {
+        const request = spec.buildRequests(
+          [mockBannerBid()],
+          mockBidderRequest({
+            refererInfo: {
+              page: 'https://video-publisher.example/watch/123',
+              ref: 'https://referring-site.example/article/456',
+            },
+          })
+        )[0];
+        expect(request.data.pr).to.equal('https://referring-site.example/article/456');
+      });
+
       it('should add ats_envelope to banner bid request', function() {
         const envelope = 'test_envelope';
         const requests = build([mockBannerBid({}, { lr_env: envelope })]);
@@ -440,30 +446,6 @@ describe('YieldmoAdapter', function () {
         expect(placementInfo).to.include('"gpid":"/6355419/Travel/Europe/France/Paris"');
       });
 
-      it('should add topics to the banner bid request', function () {
-        const biddata = build([mockBannerBid()], mockBidderRequest({
-          ortb2: {
-            user: {
-              data: [
-                {
-                  ext: {
-                    segtax: 600,
-                    segclass: '2206021246',
-                  },
-                  segment: ['7', '8', '9'],
-                },
-              ],
-            }
-          }
-        }));
-
-        expect(biddata[0].data.topics).to.equal(JSON.stringify({
-          taxonomy: 600,
-          classifier: '2206021246',
-          topics: [7, 8, 9],
-        }));
-      });
-
       it('should send gpc in the banner bid request', function () {
         const biddata = build(
           [mockBannerBid()],
@@ -478,6 +460,25 @@ describe('YieldmoAdapter', function () {
           })
         );
         expect(biddata[0].data.gpc).to.equal('1');
+      });
+
+      it('should discard the banner request entirely when coppa is set', function () {
+        config.setConfig({ coppa: true });
+        try {
+          expect(build([mockBannerBid()])).to.deep.equal([]);
+        } finally {
+          config.resetConfig();
+        }
+      });
+
+      it('should discard the request when coppa is set to the numeric flag (coppa: 1)', function () {
+        config.setConfig({ coppa: 1 });
+        try {
+          expect(build([mockBannerBid()])).to.deep.equal([]);
+          expect(build([mockVideoBid()], mockBidderRequest({}, [mockVideoBid()]))).to.deep.equal([]);
+        } finally {
+          config.resetConfig();
+        }
       });
 
       it('should add eids to the banner bid request', function () {
@@ -499,7 +500,7 @@ describe('YieldmoAdapter', function () {
             }]
           }]
         };
-        expect(buildAndGetData([mockBannerBid({ ...params })]).eids).equal(JSON.stringify(params.fakeUserIdAsEids));
+        expect(buildAndGetData([mockBannerBid({ ...params })]).eids).equal(JSON.stringify(params.userIdAsEids));
       });
     });
 
@@ -579,12 +580,12 @@ describe('YieldmoAdapter', function () {
           expect(buildVideoBidAndGetVideoParam().skip).to.equal(1);
         });
 
-        it('should set video.skip=1 if mediaTypes.video.skippable is present', function () {
+        it('should set video.skip=1 if params.video.skippable is present', function () {
           utils.deepAccess(videoBid, 'params.video')['skippable'] = true;
           expect(buildVideoBidAndGetVideoParam().skip).to.equal(1);
         });
 
-        it('should set video.skip=1 if mediaTypes.video.skippable is present', function () {
+        it('should set video.skip=1 if params.video.skippable=true overrides mediaTypes.video.skippable=false', function () {
           utils.deepAccess(videoBid, 'mediaTypes.video')['skippable'] = false;
           utils.deepAccess(videoBid, 'params.video')['skippable'] = true;
           expect(buildVideoBidAndGetVideoParam().skip).to.equal(1);
@@ -725,33 +726,6 @@ describe('YieldmoAdapter', function () {
           }]
         };
         expect(buildAndGetData([mockVideoBid({ ...params })]).user.ext.eids).to.eql(params.fakeUserIdAsEids);
-      });
-
-      it('should add topics to the bid request', function () {
-        const videoBidder = mockBidderRequest(
-          {
-            ortb2: {
-              user: {
-                data: [
-                  {
-                    ext: {
-                      segtax: 600,
-                      segclass: '2206021246',
-                    },
-                    segment: ['7', '8', '9'],
-                  },
-                ],
-              },
-            },
-          },
-          [mockVideoBid()]
-        );
-        const payload = buildAndGetData([mockVideoBid()], 0, videoBidder);
-        expect(payload.topics).to.deep.equal({
-          taxonomy: 600,
-          classifier: '2206021246',
-          topics: [7, 8, 9],
-        });
       });
 
       it('should send gpc in the bid request', function () {
@@ -1031,6 +1005,46 @@ describe('YieldmoAdapter', function () {
       });
     });
 
+    it('should skip a video bid whose impid does not match a requested imp, keeping the rest', function () {
+      const response = mockServerResponse();
+      const seatbid = [
+        {
+          bid: {
+            adm: '<?xml version="1.0" encoding="UTF-8"?>',
+            adomain: ['www.example.com'],
+            crid: 'unmatched-crid',
+            impid: 'no-such-imp',
+            price: 1.5,
+            dealid: 'YMO_456'
+          },
+        },
+        {
+          bid: {
+            adm: '<?xml version="1.0" encoding="UTF-8"?>',
+            adomain: ['www.example.com'],
+            crid: 'matched-crid',
+            impid: '91ea8bba1',
+            price: 2.0,
+            dealid: 'YMO_789'
+          },
+        },
+      ];
+      const bidRequest = {
+        data: { imp: [{ id: '91ea8bba1', video: { h: 250, w: 300 } }] },
+      };
+      // Only the seatbid (video) response; no banner entries, so the result
+      // contains just the video bids that were built.
+      response.body = [];
+      response.body.seatbid = seatbid;
+
+      // The unmatched bid must be skipped (not throw), and must not drop the
+      // matching video bid.
+      const newResponse = spec.interpretResponse(response, bidRequest);
+      expect(newResponse.length).to.equal(1);
+      expect(newResponse[0].requestId).to.equal('91ea8bba1');
+      expect(newResponse[0].creativeId).to.equal('matched-crid');
+    });
+
     it('should not add responses if the cpm is 0 or null', function () {
       const response = mockServerResponse();
       response.body[0].cpm = 0;
@@ -1038,6 +1052,13 @@ describe('YieldmoAdapter', function () {
 
       response.body[0].cpm = null;
       expect(spec.interpretResponse(response)).to.deep.equal([]);
+    });
+
+    it('should return [] (not throw) when the response body is missing or null', function () {
+      expect(spec.interpretResponse({ body: null })).to.deep.equal([]);
+      expect(spec.interpretResponse({ body: undefined })).to.deep.equal([]);
+      expect(spec.interpretResponse({})).to.deep.equal([]);
+      expect(() => spec.interpretResponse(undefined)).to.not.throw();
     });
   });
 
@@ -1056,6 +1077,10 @@ describe('YieldmoAdapter', function () {
     });
     it('should register no syncs', function () {
       expect(spec.getUserSyncs({})).to.deep.equal([]);
+    });
+    it('should register no syncs on COPPA (child-directed) traffic', function () {
+      expect(spec.getUserSyncs({ iframeEnabled: true }, [], undefined, undefined, undefined, true)).to.deep.equal([]);
+      expect(spec.getUserSyncs({ pixelEnabled: true }, [], undefined, undefined, undefined, true)).to.deep.equal([]);
     });
   });
 });

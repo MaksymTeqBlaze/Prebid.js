@@ -414,9 +414,12 @@ describe('sharethrough adapter spec', function () {
 
       bidderRequest = {
         refererInfo: {
+          domain: 'video-publisher.example',
+          page: 'https://video-publisher.example/watch/123',
           ref: 'https://referer.com',
         },
         ortb2: {
+          regs: { coppa: 1 },
           source: {
             tid: 'auction-id',
           },
@@ -460,8 +463,8 @@ describe('sharethrough adapter spec', function () {
             expect(openRtbReq.tmax).to.equal(242);
 
             expect(Object.keys(openRtbReq.site)).to.have.length(3);
-            expect(openRtbReq.site.domain).not.to.be.undefined;
-            expect(openRtbReq.site.page).not.to.be.undefined;
+            expect(openRtbReq.site.domain).to.equal('video-publisher.example');
+            expect(openRtbReq.site.page).to.equal('https://video-publisher.example/watch/123');
             expect(openRtbReq.site.ref).to.equal('https://referer.com');
 
             const expectedEids = {
@@ -602,9 +605,11 @@ describe('sharethrough adapter spec', function () {
 
         describe('coppa', () => {
           it('should populate request accordingly when coppa does not apply', () => {
-            config.setConfig({ coppa: false });
-
-            const openRtbReq = spec.buildRequests(bidRequests, bidderRequest)[0].data;
+            const request = {
+              ...bidderRequest,
+              ortb2: { ...bidderRequest.ortb2, regs: { coppa: 0 } }
+            };
+            const openRtbReq = spec.buildRequests(bidRequests, request)[0].data;
 
             expect(openRtbReq.regs.coppa).to.equal(0);
           });

@@ -202,6 +202,14 @@ describe('Tappx bid adapter', function () {
       expect(payload.regs.ext.us_privacy).to.exist;
     });
 
+    it('should add COPPA from the bidder request', function () {
+      const request = spec.buildRequests(validBidRequests, {
+        ...bidderRequest,
+        ortb2: { ...bidderRequest.ortb2, regs: { coppa: 1 } }
+      });
+      expect(JSON.parse(request[0].data).regs.coppa).to.equal(1);
+    });
+
     it('should properly build a banner request', function () {
       const request = spec.buildRequests(validBidRequests, bidderRequest);
       expect(request[0].url).to.match(/^(http|https):\/\/(.*)\.tappx\.com\/.+/);
@@ -214,6 +222,29 @@ describe('Tappx bid adapter', function () {
       expect(data.imp[0].banner).to.not.equal(null);
       expect(data.imp[0].banner.w).to.be.oneOf([320, 50, 250, 480]);
       expect(data.imp[0].banner.h).to.be.oneOf([320, 50, 250, 480]);
+    });
+
+    it('should read site page, ref and page_wlh from bidderRequest.refererInfo', function () {
+      const br = {
+        ...bidderRequest,
+        refererInfo: {
+          page: 'https://video-publisher.example/watch/123',
+          topmostLocation: 'https://video-publisher.example/watch/123?autoplay=1',
+          ref: 'https://referring-site.example/article/456'
+        }
+      };
+      const data = JSON.parse(spec.buildRequests(validBidRequests, br)[0].data);
+      expect(data.site.page).to.equal('https://video-publisher.example/watch/123');
+      expect(data.site.ref).to.equal('https://referring-site.example/article/456');
+      expect(data.site.ext.page_rit).to.equal('https://video-publisher.example/watch/123?autoplay=1');
+      expect(data.site.ext.page_wlh).to.equal('https://video-publisher.example/watch/123?autoplay=1');
+    });
+
+    it('should not read the site ref from the window when refererInfo.ref is missing', function () {
+      const br = { ...bidderRequest, refererInfo: { page: 'https://video-publisher.example/watch/123' } };
+      const data = JSON.parse(spec.buildRequests(validBidRequests, br)[0].data);
+      expect(data.site.ref).to.equal('');
+      expect(data.site.ext.page_wlh).to.equal('-');
     });
 
     it('should properly build a video request', function () {
